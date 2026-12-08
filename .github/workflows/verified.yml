@@ -17,7 +17,6 @@ jobs:
 
       - name: 下载分片并拼接
         run: |
-          set -e
           mkdir -p out
           : > /tmp/verified.m3u
           for u in \
@@ -26,19 +25,24 @@ jobs:
             https://aka.doubaocdn.com/s/NyWWZXwF5G \
             https://aka.doubaocdn.com/s/IQDZ6uhl1r \
             https://aka.doubaocdn.com/s/kULrJcn8O2 ; do
-            curl -fsSL "$u" >> /tmp/verified.m3u
+            code=$(curl -sSL -A "Mozilla/5.0" -e "https://www.doubao.com/" -o /tmp/part.bin -w '%{http_code}' "$u" || true)
+            size=$(stat -c%s /tmp/part.bin 2>/dev/null || echo 0)
+            echo "$u -> http=$code bytes=$size"
+            cat /tmp/part.bin >> /tmp/verified.m3u 2>/dev/null || true
+            rm -f /tmp/part.bin
           done
           cp /tmp/verified.m3u out/verified.m3u
 
       - name: 校验
         run: |
           python - <<'PY'
-          import hashlib, pathlib
-          p = pathlib.Path("out/verified.m3u")
-          b = p.read_bytes()
-          print("bytes", len(b), "sha256", hashlib.sha256(b).hexdigest())
-          assert len(b) == 76837, len(b)
-          assert hashlib.sha256(b).hexdigest() == "5b4cccd5a2916690986e9a19c3a4f72dce0ec0d2ca8e0ab868d29d4358a7c74d", "内容与本地不一致"
+          import hashlib, pathlib, sys
+          b = pathlib.Path("out/verified.m3u").read_bytes()
+          h = hashlib.sha256(b).hexdigest()
+          print("bytes", len(b), "sha256", h)
+          if len(b) != 76837 or h != "5b4cccd5a2916690986e9a19c3a4f72dce0ec0d2ca8e0ab868d29d4358a7c74d":
+              print("内容与本地不一致，不提交")
+              sys.exit(1)
           lines = b.decode("utf-8").splitlines()
           ext = [l for l in lines if l.startswith("#EXTINF")]
           url = [l for l in lines if l and not l.startswith("#")]
