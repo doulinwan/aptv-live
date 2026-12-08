@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 下载分片并拼接
         run: |
@@ -40,7 +42,8 @@ jobs:
           b = pathlib.Path("out/verified.m3u").read_bytes()
           h = hashlib.sha256(b).hexdigest()
           print("bytes", len(b), "sha256", h)
-          if len(b) != 76837 or h != "5b4cccd5a2916690986e9a19c3a4f72dce0ec0d2ca8e0ab868d29d4358a7c74d":
+          ok = len(b) == 76837 and h == "5b4cccd5a2916690986e9a19c3a4f72dce0ec0d2ca8e0ab868d29d4358a7c74d"
+          if not ok:
               print("内容与本地不一致，不提交")
               sys.exit(1)
           lines = b.decode("utf-8").splitlines()
@@ -48,7 +51,7 @@ jobs:
           url = [l for l in lines if l and not l.startswith("#")]
           assert lines[0].startswith("#EXTM3U"), lines[0]
           assert len(ext) == len(url) == 352, (len(ext), len(url))
-          print("OK 频道条目", len(ext))
+          print("OK 频道条", len(ext))
           PY
 
       - name: 提交产物
@@ -56,6 +59,15 @@ jobs:
           git config user.name  "iptv-bot"
           git config user.email "iptv-bot@users.noreply.github.com"
           git add out/verified.m3u
-          git diff --cached --quiet && echo "无变化，跳过提交" && exit 0
+          if git diff --cached --quiet; then
+            echo "无变化，跳过提交"
+            exit 0
+          fi
           git commit -m "chore: 导入国内实测可用直播源（282 频道 / 352 线路）"
-          git push
+          for i in 1 2 3 4; do
+            git fetch -q origin main || true
+            if ! git rebase -q origin/main; then git rebase --abort || true; fi
+            if git push -q origin HEAD:main; then echo "push ok (try $i)"; exit 0; fi
+            echo "push 冲突，重试 $i"; sleep 6
+          done
+          echo "push 失败"; exit 1
