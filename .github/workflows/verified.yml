@@ -1,0 +1,57 @@
+name: import-verified
+
+on:
+  push:
+    paths:
+      - ".github/workflows/verified.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载分片并拼接
+        run: |
+          set -e
+          mkdir -p out
+          : > /tmp/verified.m3u
+          for u in \
+            https://aka.doubaocdn.com/s/U0HOV6JO24 \
+            https://aka.doubaocdn.com/s/xWa43ZwQyn \
+            https://aka.doubaocdn.com/s/NyWWZXwF5G \
+            https://aka.doubaocdn.com/s/IQDZ6uhl1r \
+            https://aka.doubaocdn.com/s/kULrJcn8O2 ; do
+            curl -fsSL "$u" >> /tmp/verified.m3u
+          done
+          cp /tmp/verified.m3u out/verified.m3u
+
+      - name: 校验
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib
+          p = pathlib.Path("out/verified.m3u")
+          b = p.read_bytes()
+          print("bytes", len(b), "sha256", hashlib.sha256(b).hexdigest())
+          assert len(b) == 76837, len(b)
+          assert hashlib.sha256(b).hexdigest() == "5b4cccd5a2916690986e9a19c3a4f72dce0ec0d2ca8e0ab868d29d4358a7c74d", "内容与本地不一致"
+          lines = b.decode("utf-8").splitlines()
+          ext = [l for l in lines if l.startswith("#EXTINF")]
+          url = [l for l in lines if l and not l.startswith("#")]
+          assert lines[0].startswith("#EXTM3U"), lines[0]
+          assert len(ext) == len(url) == 352, (len(ext), len(url))
+          print("OK 频道条目", len(ext))
+          PY
+
+      - name: 提交产物
+        run: |
+          git config user.name  "iptv-bot"
+          git config user.email "iptv-bot@users.noreply.github.com"
+          git add out/verified.m3u
+          git diff --cached --quiet && echo "无变化，跳过提交" && exit 0
+          git commit -m "chore: 导入国内实测可用直播源（282 频道 / 352 线路）"
+          git push
